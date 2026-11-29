@@ -137,3 +137,43 @@ if __name__ == "__main__":
     print("----------------------")
     print(f"Calculated angle: {angle} degrees")
     print("Expected angle: 90 degrees")
+
+def calculate_body_orientation(results, frame_shape):
+    """
+    Calculate body orientation relative to the horizontal line.
+
+    Near 0 degrees = body is horizontal.
+    Near 90 degrees = body is vertical.
+    """
+
+    if not results.pose_landmarks:
+        return None
+
+    landmarks = results.pose_landmarks.landmark
+
+    height, width = frame_shape[:2]
+
+    mp_pose = mp.solutions.pose.PoseLandmark
+
+    shoulder = landmarks[mp_pose.RIGHT_SHOULDER.value]
+    ankle = landmarks[mp_pose.RIGHT_ANKLE.value]
+
+    # Check landmark visibility
+    if shoulder.visibility < 0.5 or ankle.visibility < 0.5:
+        return None
+
+    # Convert normalized coordinates into pixels
+    shoulder_x = shoulder.x * width
+    shoulder_y = shoulder.y * height
+
+    ankle_x = ankle.x * width
+    ankle_y = ankle.y * height
+
+    # Calculate difference between shoulder and ankle
+    dx = abs(shoulder_x - ankle_x)
+    dy = abs(shoulder_y - ankle_y)
+
+    # Calculate angle relative to horizontal
+    orientation = math.degrees(math.atan2(dy, dx))
+
+    return round(orientation, 2)
