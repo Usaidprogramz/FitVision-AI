@@ -1,62 +1,44 @@
-# Repetition counting
+"""Full-range bicep curl repetition state machine."""
+from dataclasses import dataclass
 
-import math
-
-
-def calculate_angle(a, b, c):
-    """
-    Calculate the angle ABC using three 2D or 3D points.
-    B is the joint whose angle is measured.
-    """
-    ba = [a[i] - b[i] for i in range(len(a))]
-    bc = [c[i] - b[i] for i in range(len(c))]
-
-    dot_product = sum(x * y for x, y in zip(ba, bc))
-    magnitude_ba = math.sqrt(sum(x * x for x in ba))
-    magnitude_bc = math.sqrt(sum(x * x for x in bc))
-
-    if magnitude_ba == 0 or magnitude_bc == 0:
-        return None
-
-    cosine = dot_product / (magnitude_ba * magnitude_bc)
-    cosine = max(-1.0, min(1.0, cosine))
-
-    return math.degrees(math.acos(cosine))
-
+@dataclass(frozen=True)
+class RepEvent:
+    number: int
+    minimum_angle: float
 
 class BicepCurlRepCounter:
-    """Counts complete bicep curl repetitions using elbow angles."""
-
-    def __init__(self, extended_angle=150, curled_angle=65):
-        self.extended_angle = extended_angle
-        self.curled_angle = curled_angle
-        self.reps = 0
-        self.state = "WAITING"
-
-    def update(self, elbow_angle):
-        """
-        Update the counter with the latest elbow angle.
-        Returns the current repetition count.
-        """
-        if elbow_angle is None:
-            return self.reps
-
-        if self.state == "WAITING":
-            if elbow_angle >= self.extended_angle:
-                self.state = "READY"
-
-        elif self.state == "READY":
-            if elbow_angle <= self.curled_angle:
-                self.state = "CURLING"
-
-        elif self.state == "CURLING":
-            if elbow_angle >= self.extended_angle:
-                self.reps += 1
-                self.state = "READY"
-
-        return self.reps
-
+    WAITING, READY, CURLING = "WAITING", "READY", "CURLING"
+    def __init__(self, extended=150.0, curled=65.0, cooldown=0.35):
+        if curled >= extended or cooldown < 0:
+            raise ValueError("Require curled < extended and non-negative cooldown")
+        self.extended, self.curled, self.cooldown = extended, curled, cooldown
+        self.repetitions, self.state = 0, self.WAITING
+        self.minimum_angle, self.last_rep_time = 180.0, float("-inf")
+    @property
+    def is_tracking_rep(self):
+        return self.state == self.CURLING
+    def update(self, angle, timestamp):
+        if angle is None:
+            return None
+        angle = float(angle)
+        if self.state == self.WAITING:
+            if angle >= self.extended:
+                self.state = self.READY
+        elif self.state == self.READY:
+            if angle <= self.curled:
+                self.state, self.minimum_angle = self.CURLING, angle
+        elif self.state == self.CURLING:
+            self.minimum_angle = min(self.minimum_angle, angle)
+            if angle >= self.extended:
+                self.state = self.READY
+                if timestamp-self.last_rep_time >= self.cooldown:
+                    self.repetitions += 1
+                    self.last_rep_time = timestamp
+                    event = RepEvent(self.repetitions, self.minimum_angle)
+                    self.minimum_angle = 180.0
+                    return event
+                self.minimum_angle = 180.0
+        return None
     def reset(self):
-        """Reset the repetition counter."""
-        self.reps = 0
-        self.state = "WAITING"
+        self.repetitions, self.state = 0, self.WAITING
+        self.minimum_angle, self.last_rep_time = 180.0, float("-inf")
