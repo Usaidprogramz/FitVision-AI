@@ -18,6 +18,7 @@ from src.exercises.squat.squat_states import detect_squat_state
 # 1. MEDIAPIPE COMPONENTS
 # ==========================================
 
+# Access the MediaPipe Tasks API components required for pose detection.
 BaseOptions = mp.tasks.BaseOptions
 PoseLandmarker = mp.tasks.vision.PoseLandmarker
 PoseLandmarkerOptions = mp.tasks.vision.PoseLandmarkerOptions
@@ -28,12 +29,20 @@ RunningMode = mp.tasks.vision.RunningMode
 # 2. CONFIGURE POSE DETECTOR
 # ==========================================
 
+# Configure the pose detection model and its operating settings.
 options = PoseLandmarkerOptions(
     base_options=BaseOptions(
+        # Load the lightweight MediaPipe pose detection model.
         model_asset_path="models/pose_landmarker_lite.task"
     ),
+
+    # Use VIDEO mode to process consecutive webcam frames.
     running_mode=RunningMode.VIDEO,
+
+    # Detect only one person at a time.
     num_poses=1,
+
+    # Set minimum confidence levels for reliable pose detection.
     min_pose_detection_confidence=0.5,
     min_pose_presence_confidence=0.5,
     min_tracking_confidence=0.5
@@ -44,28 +53,36 @@ options = PoseLandmarkerOptions(
 # 3. INITIALIZE VARIABLES
 # ==========================================
 
+# Initialize camera and video recording objects.
 camera = None
 video_writer = None
 
+# Initialize the squat repetition counter and knee-angle smoother.
 counter = SquatCounter()
 angle_smoother = AngleSmoother(window_size=5)
 
+# Create the calibration object for personalized squat measurements.
 calibration = SquatCalibration()
 
+# Track the current calibration phase and its starting time.
 calibration_phase = "STANDING"
 calibration_phase_start = None
 
+# Define the time required for each calibration phase (in seconds).
 standing_duration = 3
 squat_duration = 8
 
+# Store calibration status and any error message.
 calibrated = False
 calibration_error = ""
 
+# Define initial knee-angle thresholds for squat detection and depth evaluation.
 standing_threshold = 160
 bottom_threshold = 100
 depth_threshold = 90
 deep_threshold = 70
 
+# Record the application start time and initialize the video frame timestamp.
 start_time = time.monotonic()
 frame_timestamp = 0
 
@@ -74,10 +91,13 @@ frame_timestamp = 0
 # 4. VIDEO RECORDING VARIABLES
 # ==========================================
 
+# Create the recordings directory if it does not already exist.
 os.makedirs("recordings", exist_ok=True)
 
+# Track whether video recording has started.
 recording_started = False
 
+# Generate a unique filename using the current date and time.
 video_filename = time.strftime(
     "squat_session_%Y%m%d_%H%M%S.mp4"
 )
@@ -89,15 +109,20 @@ video_filename = time.strftime(
 
 try:
 
+    # Create and manage the MediaPipe pose detector.
     with PoseLandmarker.create_from_options(options) as landmarker:
 
+        # Open the default webcam (camera index 0).
         camera = cv2.VideoCapture(0)
 
+        # Stop execution if the webcam cannot be opened.
         if not camera.isOpened():
             raise RuntimeError("Camera not found!")
 
+        # Start the initial calibration timer.
         calibration_phase_start = time.monotonic()
 
+        # Display startup information and calibration instructions.
         print("FitVision AI - Squat Detection Started!")
         print("Calibration started.")
         print("First: Stand straight for 3 seconds.")
@@ -109,46 +134,60 @@ try:
             # CAPTURE WEBCAM FRAME
             # ==================================
 
+            # Read the next frame from the webcam.
             success, frame = camera.read()
 
+            # Stop the loop if the frame cannot be captured.
             if not success:
                 print("Cannot read camera frame!")
                 break
 
+            # Convert the frame from OpenCV BGR format to RGB.
             rgb_frame = cv2.cvtColor(
                 frame,
                 cv2.COLOR_BGR2RGB
             )
 
+            # Convert the RGB frame into a MediaPipe image object.
             mp_image = mp.Image(
                 image_format=mp.ImageFormat.SRGB,
                 data=rgb_frame
             )
 
+            # Calculate the elapsed time in milliseconds.
             elapsed_time = int(
                 (time.monotonic() - start_time) * 1000
             )
 
+            # Ensure every video frame has a strictly increasing timestamp.
             frame_timestamp = max(
                 frame_timestamp + 1,
                 elapsed_time
             )
 
+            # Process the current frame using MediaPipe video pose detection.
             results = landmarker.detect_for_video(
                 mp_image,
                 frame_timestamp
             )
 
+            # Extract the frame height and width for coordinate calculations.
             height, width, _ = frame.shape
+
+
 
             # ==================================
             # 6. INITIALIZE VIDEO RECORDING ONCE
             # ==================================
 
+            # Initialize the video writer only once during the session.
             if not recording_started:
 
+                # Select the MP4 video encoding format.
                 fourcc = cv2.VideoWriter_fourcc(*"mp4v")
 
+                # Create the video writer with the output path,
+                # encoding format, frame rate, and frame dimensions.
                 video_writer = cv2.VideoWriter(
                     os.path.join("recordings", video_filename),
                     fourcc,
@@ -156,11 +195,13 @@ try:
                     (width, height)
                 )
 
+                # Stop execution if the video writer cannot be initialized.
                 if not video_writer.isOpened():
                     raise RuntimeError(
                         "Could not start video recording!"
                     )
 
+                # Mark video recording as successfully started.
                 recording_started = True
 
                 print("Video recording started!")
@@ -169,18 +210,23 @@ try:
             # 7. CHECK BODY DETECTION
             # ==================================
 
+            # Continue processing when MediaPipe detects a body.
             if results.pose_landmarks:
 
+                # Get the landmarks of the first detected person.
                 pose_landmarks = results.pose_landmarks[0]
 
                 # Draw body landmarks
+                # Convert normalized landmark coordinates into pixel positions.
                 for landmark in pose_landmarks:
 
                     x = int(landmark.x * width)
                     y = int(landmark.y * height)
 
+                    # Draw only landmarks located inside the video frame.
                     if 0 <= x < width and 0 <= y < height:
 
+                        # Display each valid landmark as a green circle.
                         cv2.circle(
                             frame,
                             (x, y),
@@ -193,31 +239,40 @@ try:
                 # 8. EXTRACT SQUAT LANDMARKS
                 # ==================================
 
+                # Extract the hip, knee, and ankle landmarks
+                # required for squat analysis.
                 points = get_squat_landmarks(
                     pose_landmarks
                 )
 
+                # Collect the three required landmarks from the left leg.
                 left_points = [
                     points["left_hip"],
                     points["left_knee"],
                     points["left_ankle"]
                 ]
 
+                # Collect the three required landmarks from the right leg.
                 right_points = [
                     points["right_hip"],
                     points["right_knee"],
                     points["right_ankle"]
                 ]
 
+                # Find the lowest visibility confidence among the
+                # three landmarks of the left leg.
                 left_visibility = min(
                     point.visibility for point in left_points
                 )
 
+                # Find the lowest visibility confidence among the
+                # three landmarks of the right leg.
                 right_visibility = min(
                     point.visibility for point in right_points
                 )
 
                 # Select side with better visibility
+                # Compare both legs to select the more reliable side.
                 if left_visibility >= right_visibility:
 
                     selected_points = left_points
@@ -234,16 +289,23 @@ try:
                 # 9. CHECK LANDMARK RELIABILITY
                 # ==================================
 
+                # Continue squat analysis only when the selected
+                # leg landmarks meet the minimum visibility threshold.
                 if visibility >= 0.5:
 
+                    # Extract the selected leg's hip, knee, and ankle.
                     hip, knee, ankle = selected_points
 
+                    # Calculate the knee joint angle using the
+                    # coordinates of the hip, knee, and ankle.
                     raw_angle = calculate_angle(
                         [hip.x, hip.y],
                         [knee.x, knee.y],
                         [ankle.x, ankle.y]
                     )
 
+                    # Smooth the calculated angle to reduce
+                    # sudden fluctuations between video frames.
                     angle = angle_smoother.update(raw_angle)
 
                     # ==================================
