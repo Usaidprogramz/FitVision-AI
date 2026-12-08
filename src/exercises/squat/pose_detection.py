@@ -308,99 +308,152 @@ try:
                     # sudden fluctuations between video frames.
                     angle = angle_smoother.update(raw_angle)
 
-                    # ==================================
+ 
+                   # ==================================
                     # 10. PERSONAL CALIBRATION
                     # ==================================
 
+                    # Perform personal calibration until successful
+                    # or until the calibration process fails.
                     if not calibrated and calibration_phase != "FAILED":
 
+                        # Calculate the time elapsed in the current
+                        # calibration phase.
                         phase_elapsed = (
                             time.monotonic() - calibration_phase_start
                         )
 
+                        # ==================================
+                        # STANDING CALIBRATION PHASE
+                        # ==================================
+
                         if calibration_phase == "STANDING":
 
+                            # Collect standing measurements during
+                            # the configured calibration duration.
                             if phase_elapsed < standing_duration:
 
+                                # Store the current knee angle as a
+                                # standing measurement.
                                 calibration.add_standing_angle(angle)
 
+                                # Display instructions to the user.
                                 message = "Calibration: Stand straight"
 
                             else:
 
+                                # Move to the squat calibration phase
+                                # after the standing duration ends.
                                 calibration_phase = "SQUAT"
                                 calibration_phase_start = time.monotonic()
 
+                                # Ask the user to begin performing slow squats.
                                 message = "Now perform slow squats"
+
+                        # ==================================
+                        # SQUAT CALIBRATION PHASE
+                        # ==================================
 
                         elif calibration_phase == "SQUAT":
 
+                            # Collect squat measurements during
+                            # the configured squat calibration duration.
                             if phase_elapsed < squat_duration:
 
+                                # Store the current knee angle as a
+                                # squat measurement.
                                 calibration.add_squat_angle(angle)
 
+                                # Display squat calibration instructions.
                                 message = "Calibration: Perform slow squats"
 
                             else:
 
+                                # Calculate personalized thresholds after
+                                # completing both calibration phases.
                                 try:
 
                                     values = calibration.calculate_thresholds()
 
+                                    # Calculate the user's movement range
+                                    # using standing and lowest squat angles.
                                     movement_range = (
                                         values["standing_average"]
                                         - values["lowest_squat_angle"]
                                     )
 
+                                    # Reject calibration if the detected
+                                    # movement range is too small.
                                     if movement_range < 25:
                                         raise ValueError(
                                             "Not enough difference between standing and squat angles."
                                         )
 
+                                    # Store the personalized standing threshold.
                                     standing_threshold = values[
                                         "standing_threshold"
                                     ]
 
+                                    # Store the personalized bottom threshold.
                                     bottom_threshold = values[
                                         "bottom_threshold"
                                     ]
 
+                                    # Store the personalized squat depth threshold.
                                     depth_threshold = values[
                                         "depth_threshold"
                                     ]
 
+                                    # Mark calibration as successfully completed.
                                     calibrated = True
 
+                                    # Initialize a fresh repetition counter
+                                    # after calibration.
                                     counter = SquatCounter()
 
+                                    # Reset angle smoothing before normal
+                                    # squat detection begins.
                                     angle_smoother.reset()
 
+                                    # Display the calibration results.
                                     print("\nCalibration successful!")
                                     print(values)
 
+                                    # Inform the user that calibration is complete.
                                     message = "Calibration complete!"
 
+                                # Handle errors during threshold calculation
+                                # or calibration validation.
                                 except ValueError as error:
 
+                                    # Mark the calibration phase as failed.
                                     calibration_phase = "FAILED"
                                     calibration_error = str(error)
 
+                                    # Display a calibration failure message.
                                     message = "Calibration failed!"
 
+                                    # Print the reason for calibration failure.
                                     print("Calibration failed:", error)
 
-                    # ==================================
+ 
+                   # ==================================
                     # 11. NORMAL SQUAT DETECTION
                     # ==================================
 
+                    # Start normal squat analysis after successful calibration.
                     if calibrated:
 
+                        # Identify the current squat movement state
+                        # using the personalized knee-angle thresholds.
                         squat_state = detect_squat_state(
                             angle,
                             standing_threshold=standing_threshold,
                             bottom_threshold=bottom_threshold
                         )
 
+                        # Evaluate the user's squat depth using
+                        # the personalized depth thresholds.
                         depth_status = check_squat_depth(
                             angle,
                             standing_threshold=standing_threshold,
@@ -408,17 +461,22 @@ try:
                             deep_threshold=deep_threshold
                         )
 
+                        # Generate user-friendly feedback based
+                        # on the detected squat depth.
                         feedback = get_squat_feedback(
                             depth_status
                         )
 
                         # Update repetition counter
+                        # Count a completed repetition only when the
+                        # required target squat depth has been reached.
                         rep_count = counter.update(
                             squat_state,
                             depth_status == "TARGET DEPTH REACHED"
                         )
 
                         # Display knee angle
+                        # Show the current smoothed knee angle on the frame.
                         cv2.putText(
                             frame,
                             f"Knee Angle: {int(angle)}",
@@ -430,6 +488,7 @@ try:
                         )
 
                         # Display squat state
+                        # Show the user's current movement state.
                         cv2.putText(
                             frame,
                             f"Squat State: {squat_state}",
@@ -441,6 +500,7 @@ try:
                         )
 
                         # Display selected side
+                        # Indicate which leg is being used for angle calculation.
                         cv2.putText(
                             frame,
                             f"Side: {selected_side}",
@@ -452,6 +512,7 @@ try:
                         )
 
                         # Display feedback
+                        # Show the exercise instruction generated by the feedback module.
                         cv2.putText(
                             frame,
                             f"Feedback: {feedback}",
@@ -463,6 +524,7 @@ try:
                         )
 
                         # Display squat depth
+                        # Show the current squat depth classification.
                         cv2.putText(
                             frame,
                             f"Squat Depth: {depth_status}",
@@ -474,6 +536,7 @@ try:
                         )
 
                         # Display repetition count
+                        # Show the total number of completed squat repetitions.
                         cv2.putText(
                             frame,
                             f"Reps: {counter.rep_count}",
@@ -485,6 +548,7 @@ try:
                         )
 
                         # Display personalized thresholds
+                        # Show the angle thresholds calculated during calibration.
                         cv2.putText(
                             frame,
                             f"Standing: {standing_threshold:.0f} "
@@ -501,6 +565,7 @@ try:
                     else:
 
                         # Display calibration progress
+                        # Show the current knee angle while calibration is running.
                         cv2.putText(
                             frame,
                             f"Angle: {int(angle)}",
@@ -511,6 +576,7 @@ try:
                             2
                         )
 
+                        # Calculate the remaining standing calibration time.
                         if calibration_phase == "STANDING":
 
                             remaining = max(
@@ -520,8 +586,10 @@ try:
                                 )
                             )
 
+                            # Display the remaining standing time.
                             message = f"Stand straight: {remaining}s"
 
+                        # Calculate the remaining squat calibration time.
                         elif calibration_phase == "SQUAT":
 
                             remaining = max(
@@ -531,12 +599,15 @@ try:
                                 )
                             )
 
+                            # Display the remaining squat calibration time.
                             message = f"Perform slow squats: {remaining}s"
 
+                        # Display an error message if calibration has failed.
                         elif calibration_phase == "FAILED":
 
                             message = "Calibration failed - press Q"
 
+                        # Display the current calibration instruction.
                         cv2.putText(
                             frame,
                             message,
@@ -547,8 +618,10 @@ try:
                             2
                         )
 
+                        # Display the calibration error on the video frame.
                         if calibration_phase == "FAILED":
 
+                            # Limit the displayed error message to 65 characters.
                             cv2.putText(
                                 frame,
                                 calibration_error[:65],
@@ -562,11 +635,15 @@ try:
                 else:
 
                     # Reset unreliable angle measurements
+                    # Clear previous smoothed angles when landmark visibility
+                    # falls below the required confidence threshold.
                     angle_smoother.reset()
 
                     # Cancel incomplete repetition
+                    # Prevent an incomplete squat from being counted.
                     counter.reset_pending_rep()
 
+                    # Inform the user to move into the camera's view.
                     cv2.putText(
                         frame,
                         "Move into camera view!",
@@ -580,11 +657,14 @@ try:
             else:
 
                 # Reset when no body is detected
+                # Clear previous angle measurements if no body is detected.
                 angle_smoother.reset()
 
                 # Cancel incomplete repetition
+                # Reset pending repetition tracking when the body disappears.
                 counter.reset_pending_rep()
 
+                # Display a message when MediaPipe cannot detect a body.
                 cv2.putText(
                     frame,
                     "No body detected!",
@@ -599,31 +679,39 @@ try:
             # 12. SAVE AND DISPLAY VIDEO
             # ==========================================
 
+            # Write the processed frame to the session recording.
             if video_writer is not None:
                 video_writer.write(frame)
 
+            # Display the live squat detection window.
             cv2.imshow(
                 "FitVision AI - Squat Detection",
                 frame
             )
 
             # Press Q to quit
+            # Exit the webcam processing loop when Q is pressed.
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
 
 
 finally:
 
+    # Release the webcam resource if it was successfully initialized.
     if camera is not None:
         camera.release()
 
+    # Release the video writer and finalize the recording.
     if video_writer is not None:
         video_writer.release()
 
+    # Close all OpenCV display windows.
     cv2.destroyAllWindows()
 
+    # Display a message when squat detection stops.
     print("Squat detection stopped!")
 
+    # Display the saved video location if recording was started.
     if recording_started:
         print(
             "Video saved:",
