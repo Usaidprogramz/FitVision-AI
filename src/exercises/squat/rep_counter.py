@@ -14,7 +14,7 @@ class SquatCounter:
         self.rep_count = 0
 
         # Set the initial movement state to standing.
-        self.state = "STANDING"
+        self.state = "WAITING"
 
         # Track whether the user has reached the required squat depth.
         self.reached_target_depth = False
@@ -32,10 +32,13 @@ class SquatCounter:
         """
 
         # Detect the beginning of a squat movement from the standing position.
-        if self.state == "STANDING":
+        if self.state == "WAITING":
+            if squat_state == "STANDING":
+                self.state = "STANDING"
+        elif self.state == "STANDING":
 
             if squat_state in ["MOVING", "BOTTOM"]:
-                self.state = "GOING_DOWN"
+                self.state = "GOING_UP" if squat_state == "BOTTOM" else "GOING_DOWN"
                 self.reached_target_depth = depth_reached
 
         # Track the user's movement while going down.
@@ -82,7 +85,7 @@ class SquatCounter:
         """
 
         # Return the movement tracker to its initial standing state.
-        self.state = "STANDING"
+        self.state = "WAITING"
 
         # Clear the target-depth flag for the next repetition.
         self.reached_target_depth = False

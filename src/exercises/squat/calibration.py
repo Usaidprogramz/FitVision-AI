@@ -81,6 +81,8 @@ class SquatCalibration:
             np.percentile(self.squat_angles, 10)
         )
 
+        if self.standing_average < 150 or self.standing_average - self.lowest_squat_angle < 30:
+            raise ValueError("Could not calibrate: show upright and bent knees.")
         # Calculate personalized thresholds based on collected angles
         self.standing_threshold = max(
             150,

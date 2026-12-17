@@ -9,18 +9,20 @@ import cv2
 import mediapipe as mp
 
 from .arm_selector import select_visible_arm
-from .angle_calculation import (
+from ...common.angle_calculation import (
     ExponentialMovingAverage,
     angle_from_vertical,
     calculate_angle,
 )
 from .config import (
     ANGLE_SMOOTHING_ALPHA, CAMERA_HEIGHT, CAMERA_INDEX, CAMERA_WIDTH,
-    CURLED_ANGLE, EXTENDED_ANGLE, LOG_DIRECTORY, MIN_VISIBILITY,
-    MODEL_PATH, PANEL_WIDTH, REP_COOLDOWN_SECONDS, WINDOW_TITLE,
+    CURLED_ANGLE, EXTENDED_ANGLE, MIN_VISIBILITY,
+    PANEL_WIDTH, REP_COOLDOWN_SECONDS, WINDOW_TITLE,
 )
-from .csv_logger import WorkoutCSVLogger
-from .drawing import draw_panel, draw_pose
+from ...common.config import LOG_DIRECTORY, MODEL_PATH
+from ...common.landmarks import pixel_point
+from ...common.csv_logger import WorkoutCSVLogger
+from ...common.drawing import draw_panel, draw_pose
 from .posture_feedback import FormAnalyzer, get_posture_feedback
 from .rep_counter import BicepCurlRepCounter
 
@@ -30,7 +32,7 @@ def _midpoint(first, second):
             (first[1] + second[1]) / 2.0)
 
 
-def run_bicep_curl() -> None:
+def run_bicep_curl(camera_index=CAMERA_INDEX, *, log_directory=LOG_DIRECTORY) -> None:
     """Run one webcam session and save a CSV row for every completed rep."""
     if not MODEL_PATH.is_file():
         raise FileNotFoundError(
@@ -38,11 +40,11 @@ def run_bicep_curl() -> None:
             "Place pose_landmarker_lite.task in the models folder."
         )
 
-    camera = cv2.VideoCapture(CAMERA_INDEX)
+    camera = cv2.VideoCapture(camera_index)
     if not camera.isOpened():
         camera.release()
         raise RuntimeError(
-            f"Could not open camera {CAMERA_INDEX}. Check Windows camera "
+            f"Could not open camera {camera_index}. Check Windows camera "
             "permissions and close other apps using the webcam."
         )
 
@@ -56,9 +58,9 @@ def run_bicep_curl() -> None:
     )
     smoother = ExponentialMovingAverage(ANGLE_SMOOTHING_ALPHA)
     analyzer = FormAnalyzer()
-    logger = WorkoutCSVLogger(LOG_DIRECTORY)
+    logger = WorkoutCSVLogger(log_directory)
 
-    arm_name = "--"
+    active_side = None
     feedback = "Stand where your upper body is visible."
     last_score = None
     session_start = time.monotonic()
@@ -98,70 +100,53 @@ def run_bicep_curl() -> None:
                 result = detector.detect_for_video(mp_image, timestamp_ms)
 
                 elbow_angle = None
-                if result.pose_landmarks:
-                    landmarks = result.pose_landmarks[0]
+                landmarks = result.pose_landmarks[0] if result.pose_landmarks else []
+                if landmarks:
                     draw_pose(frame, landmarks, MIN_VISIBILITY)
-                    arm = select_visible_arm(
-                        landmarks, width, height, MIN_VISIBILITY
-                    )
-
-                    if arm is None:
-                        smoother.reset()
-                        feedback = "Arm landmarks unclear. Adjust your position."
-                    else:
-                        arm_name = arm.side
-                        raw_angle = calculate_angle(
-                            arm.shoulder, arm.elbow, arm.wrist
-                        )
-                        elbow_angle = smoother.update(raw_angle)
-
-                        shoulder_center = _midpoint(
-                            (landmarks[11].x * width, landmarks[11].y * height),
-                            (landmarks[12].x * width, landmarks[12].y * height),
-                        )
-                        hip_center = _midpoint(
-                            (landmarks[23].x * width, landmarks[23].y * height),
-                            (landmarks[24].x * width, landmarks[24].y * height),
-                        )
-                        torso_tilt = angle_from_vertical(
-                            shoulder_center, hip_center
-                        )
-                        upper_arm_deviation = angle_from_vertical(
-                            arm.shoulder, arm.elbow
-                        )
-
-                        feedback = get_posture_feedback(
-                            elbow_angle, torso_tilt, upper_arm_deviation
-                        )
-
-                        # Update rep state first so the first curled frame is included.
-                        previous_state = counter.state
-                        event = counter.update(
-                            elbow_angle, timestamp_ms / 1000.0
-                        )
-                        if counter.is_tracking_rep and elbow_angle is not None:
-                            analyzer.update(
-                                elbow_angle,
-                                arm.shoulder,
-                                arm.elbow,
-                                torso_tilt,
-                                arm.visibility,
-                            )
-                        elif previous_state == counter.CURLING and event is not None:
-                            metrics = analyzer.finish_rep()
-                            last_score = metrics["total_form_score"]
-                            logger.log_rep(event.number, arm.side, metrics)
-                            print(
-                                f"Rep {event.number} completed | "
-                                f"minimum angle: {event.minimum_angle:.1f} | "
-                                f"score: {last_score if last_score is not None else 'N/A'}"
-                            )
-                else:
+                arm = select_visible_arm(
+                    landmarks, width, height, MIN_VISIBILITY, preferred=active_side
+                )
+                raw_angle = calculate_angle(arm.shoulder, arm.elbow, arm.wrist) if arm else None
+                if raw_angle is None or arm.side != active_side:
+                    # Never finish a repetition using a different arm or after tracking was lost.
                     smoother.reset()
-                    feedback = "No person detected. Move into camera view."
+                    counter.reset_pending_rep()
+                    analyzer.reset()
+                active_side = arm.side if raw_angle is not None else None
+                if active_side is None:
+                    feedback = ("Arm landmarks unclear. Adjust your position." if landmarks
+                                else "No person detected. Move into camera view.")
+                else:
+                    elbow_angle = smoother.update(raw_angle)
+                    shoulders_hips = [
+                        pixel_point(landmarks, i, width, height, MIN_VISIBILITY)
+                        for i in (11, 12, 23, 24)
+                    ]
+                    torso_tilt = None
+                    if all(point is not None for point in shoulders_hips):
+                        torso_tilt = angle_from_vertical(
+                            _midpoint(*shoulders_hips[:2]), _midpoint(*shoulders_hips[2:])
+                        )
+                    upper_arm_deviation = angle_from_vertical(arm.shoulder, arm.elbow)
+                    feedback = get_posture_feedback(elbow_angle, torso_tilt, upper_arm_deviation)
+
+                    previous_state = counter.state
+                    event = counter.update(elbow_angle, timestamp_ms / 1000.0)
+                    if counter.is_tracking_rep or event is not None:
+                        analyzer.update(
+                            elbow_angle, arm.shoulder, arm.elbow, torso_tilt, arm.visibility
+                        )
+                    if event is not None:
+                        metrics = analyzer.finish_rep()
+                        last_score = metrics["total_form_score"]
+                        logger.log_rep(event.number, arm.side, metrics)
+                        print(f"Rep {event.number} completed | minimum angle: "
+                              f"{event.minimum_angle:.1f} | score: {last_score if last_score is not None else 'N/A'}")
+                    elif previous_state == counter.CURLING and not counter.is_tracking_rep:
+                        analyzer.reset()  # Cooldown rejected the attempt.
 
                 draw_panel(
-                    frame, arm_name, elbow_angle, counter.repetitions,
+                    frame, active_side or "--", elbow_angle, counter.repetitions,
                     feedback, last_score, PANEL_WIDTH
                 )
                 cv2.imshow(WINDOW_TITLE, frame)
@@ -175,7 +160,8 @@ def run_bicep_curl() -> None:
     print("\nWorkout session finished.")
     print(f"Completed repetitions: {counter.repetitions}")
     print(f"Frames processed: {frames_processed}")
-    print(f"CSV workout log: {logger.path}")
+    if logger.path.is_file():
+        print(f"CSV workout log: {logger.path}")
 
 
 if __name__ == "__main__":
