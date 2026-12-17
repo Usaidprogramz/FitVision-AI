@@ -1,12 +1,12 @@
 """Explainable prototype form metrics and live coaching cues."""
 from dataclasses import dataclass
-from .angle_calculation import angle_from_vertical
+from ...common.angle_calculation import angle_from_vertical
 
 @dataclass
 class Measurements:
     min_elbow: float = 180.0
     max_arm_deviation: float = 0.0
-    max_torso_tilt: float = 0.0
+    max_torso_tilt: float | None = None
     visibility_sum: float = 0.0
     frames: int = 0
 
@@ -27,7 +27,7 @@ class FormAnalyzer:
         if deviation is not None:
             d.max_arm_deviation = max(d.max_arm_deviation, deviation)
         if torso_tilt is not None:
-            d.max_torso_tilt = max(d.max_torso_tilt, torso_tilt)
+            d.max_torso_tilt = max(d.max_torso_tilt or 0.0, torso_tilt)
         d.visibility_sum += visibility
         d.frames += 1
     def finish_rep(self):
@@ -36,16 +36,19 @@ class FormAnalyzer:
         parts = {
             "range_score": 40*_score_lower(d.min_elbow, 65, 150),
             "arm_score": 30*_score_lower(d.max_arm_deviation, 15, 45),
-            "torso_score": 20*_score_lower(d.max_torso_tilt, 10, 30),
+            "torso_score": (20*_score_lower(d.max_torso_tilt, 10, 30)
+                            if d.max_torso_tilt is not None else None),
             "visibility_score": 10*max(0, min(1, visibility)),
         }
         result = {
             "minimum_elbow_angle": round(d.min_elbow,1),
             "maximum_arm_deviation": round(d.max_arm_deviation,1),
-            "maximum_torso_tilt": round(d.max_torso_tilt,1),
+            "maximum_torso_tilt": (round(d.max_torso_tilt, 1)
+                                   if d.max_torso_tilt is not None else None),
             "average_visibility": round(visibility,3),
-            **{k: round(v,1) for k,v in parts.items()},
-            "total_form_score": round(sum(parts.values()),1),
+            **{k: round(v, 1) if v is not None else None for k, v in parts.items()},
+            "total_form_score": (round(sum(parts.values()), 1)
+                                 if d.frames and all(v is not None for v in parts.values()) else None),
         }
         self.reset()
         return result

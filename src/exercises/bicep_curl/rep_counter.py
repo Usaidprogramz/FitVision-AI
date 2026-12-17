@@ -19,6 +19,7 @@ class BicepCurlRepCounter:
         return self.state == self.CURLING
     def update(self, angle, timestamp):
         if angle is None:
+            self.reset_pending_rep()
             return None
         angle = float(angle)
         if self.state == self.WAITING:
@@ -39,6 +40,9 @@ class BicepCurlRepCounter:
                     return event
                 self.minimum_angle = 180.0
         return None
+    def reset_pending_rep(self):
+        self.state, self.minimum_angle = self.WAITING, 180.0
+
     def reset(self):
         self.repetitions, self.state = 0, self.WAITING
         self.minimum_angle, self.last_rep_time = 180.0, float("-inf")

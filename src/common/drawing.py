@@ -1,38 +1,44 @@
-# Skeleton and landmark drawing
-"""OpenCV rendering for the bicep curl application."""
+"""OpenCV drawing helpers for exercise overlays."""
 import cv2
 
-CONNECTIONS = ((11,12),(11,13),(13,15),(12,14),(14,16),(11,23),(12,24),(23,24))
+from .landmarks import pixel_point
+
+CONNECTIONS = (
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24),
+    (23, 25), (25, 27), (27, 31), (24, 26), (26, 28), (28, 32),
+)
+
 
 def draw_pose(frame, landmarks, threshold=0.55):
-    h,w = frame.shape[:2]
+    height, width = frame.shape[:2]
     points = {}
-    for i,lm in enumerate(landmarks):
-        if float(getattr(lm,"visibility",0.0) or 0.0) >= threshold:
-            points[i] = (int(lm.x*w), int(lm.y*h))
-    for a,b in CONNECTIONS:
+    for index in {i for pair in CONNECTIONS for i in pair}:
+        point = pixel_point(landmarks, index, width, height, threshold)
+        if point is not None:
+            points[index] = tuple(map(int, point))
+    for a, b in CONNECTIONS:
         if a in points and b in points:
-            cv2.line(frame, points[a], points[b], (60,220,80), 2)
+            cv2.line(frame, points[a], points[b], (60, 220, 80), 2)
     for point in points.values():
-        cv2.circle(frame, point, 5, (0,210,255), -1)
+        cv2.circle(frame, point, 5, (0, 210, 255), -1)
+
 
 def draw_panel(frame, arm, angle, reps, feedback, score, panel_width=320):
-    h,w = frame.shape[:2]
-    left = max(0,w-panel_width)
+    height, width = frame.shape[:2]
+    left = max(0, width - panel_width)
     overlay = frame.copy()
-    cv2.rectangle(overlay,(left,0),(w,h),(25,29,38),-1)
-    cv2.addWeighted(overlay,0.90,frame,0.10,0,frame)
+    cv2.rectangle(overlay, (left, 0), (width, height), (25, 29, 38), -1)
+    cv2.addWeighted(overlay, 0.90, frame, 0.10, 0, frame)
     angle_text = f"{angle:.1f} deg" if angle is not None else "--"
     score_text = f"{score:.1f}/100" if score is not None else "--"
     rows = [
-        ("FITVISION AI",(245,245,245),0.7),("BICEP CURL",(170,190,220),0.55),
-        (f"Arm: {arm}",(235,235,235),0.55),(f"Elbow: {angle_text}",(0,220,255),0.52),
-        (f"Repetitions: {reps}",(80,240,110),0.65),
-        (f"Last score: {score_text}",(235,235,235),0.5),
-        ("Feedback",(170,190,220),0.55),(feedback,(0,220,255),0.46),
-        ("Press Q to finish",(180,180,180),0.45)
+        "FitVision AI | Bicep Curl", f"Arm: {arm}", f"Elbow: {angle_text}",
+        f"Repetitions: {reps}", f"Last score: {score_text}", feedback, "Q: quit",
     ]
-    y=45
-    for text,color,scale in rows:
-        cv2.putText(frame,text,(left+15,y),cv2.FONT_HERSHEY_SIMPLEX,scale,color,2,cv2.LINE_AA)
-        y += 48 if text in ("FITVISION AI","Feedback") else 38
+    for row, label in enumerate(rows, 1):
+        scale = 0.55
+        text_width = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)[0][0]
+        scale *= min(1, max(1, width - left - 24) / max(1, text_width))
+        y = row * min(36, max(1, height // (len(rows) + 1)))
+        cv2.putText(frame, label, (left + 12, y), cv2.FONT_HERSHEY_SIMPLEX, scale,
+                    (220, 235, 245), 1, cv2.LINE_AA)
