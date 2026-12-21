@@ -1,84 +1,31 @@
-# FitVision AI -- Project Overview
+# FitVision-AI project overview
 
-## Introduction
+FitVision-AI is a local desktop application that counts repetitions in
+**bicep curls, push-ups, and squats**. The user selects one exercise at launch.
+The app does not automatically classify exercises, and it does not include a
+web/mobile app, database, or lunge mode.
 
-FitVision AI is a lightweight computer vision-based fitness system
-designed to analyze selected exercise movements using a camera and pose
-estimation. It aims to count repetitions and provide basic visual
-feedback about exercise form.
+## How it works
 
-## Problem Statement
+1. OpenCV reads frames from the webcam.
+2. The bundled pretrained MediaPipe Pose Landmarker Lite model estimates body landmarks.
+3. FitVision checks that the required joints are visible, then computes 2D joint angles.
+4. Exercise-specific state rules decide when a full movement has completed.
+5. The local window shows the count and movement cues. Curl sessions save completed reps
+   to CSV. Squat video is written only when launched with `--record`.
 
-People may exercise without a convenient way to monitor repetitions or
-receive simple feedback about visible movement patterns. FitVision AI
-aims to provide an accessible computer vision-based monitoring system
-for selected exercises.
+Curls require extension, flexion, and return to extension. Push-ups require a full
+top-to-bottom-to-top cycle in a side view with the shoulder, elbow, wrist, hip,
+knee, and ankle visible. Squats use an upright and bent-knee calibration on one
+leg; recalibration can switch sides without losing completed reps. Tracking loss
+cancels an unfinished rep in every mode.
 
-## Objectives
+## What is and isn't measured
 
--   Detect human body landmarks from camera input.
--   Recognize selected exercises.
--   Count repetitions automatically.
--   Provide basic real-time visual posture feedback.
--   Calculate an indicative exercise form score.
--   Save workout summaries and history.
--   Develop web and mobile interfaces.
--   Compare MediaPipe Pose and MoveNet Lightning.
+The project uses a pretrained pose model, not a newly trained model. The contribution
+is the exercise rules, calibration, feedback, and evaluation. The 2D cues are affected
+by camera angle, lighting, and occlusion, and are not professional form or medical
+assessments. The curl score is a heuristic, not an accuracy percentage.
 
-## Initial Exercises
-
-1.  Bicep curls
-2.  Squats
-3.  Push-ups
-4.  Lunges
-
-The current working prototype focuses on bicep curls. The other
-exercises are planned for implementation.
-
-## Planned Technology Stack
-
-  Area                      Technology
-  ------------------------- -----------------------------------
-  Programming               Python
-  Image processing          OpenCV
-  Pose estimation           MediaPipe Pose, MoveNet Lightning
-  Numerical operations      NumPy
-  Backend                   FastAPI
-  Initial database          SQLite
-  Possible later database   PostgreSQL
-  Web interface             HTML, CSS, JavaScript
-  Mobile interface          Flutter
-  Version control           Git and GitHub
-
-## Current Prototype Features
-
--   Webcam pose detection using MediaPipe Pose Landmarker.
--   Body landmark and skeleton visualization.
--   Bicep-curl elbow-angle calculation.
--   Bicep-curl repetition counting using movement thresholds.
--   Basic form feedback and a heuristic score.
--   CSV logging of completed bicep-curl repetitions.
-
-## Planned Features
-
--   Squat, push-up, and lunge analysis.
--   Exercise selection and recognition workflow.
--   MediaPipe and MoveNet comparison experiments.
--   FastAPI backend and workout history.
--   Web and Flutter mobile interfaces.
--   Workout summaries and progress reports.
-
-## Scope and Limitations
-
-The system focuses on selected exercises and visible movement cues.
-Feedback and scores are for general fitness monitoring only; they are
-not medical advice, physiotherapy guidance, or professional assessment.
-Camera angle, lighting, occlusion, and landmark quality may affect
-results. The application should avoid confident assessments when
-required landmarks are unreliable.
-
-## Expected Outcome
-
-A lightweight fitness monitoring application that analyzes selected
-exercises, counts repetitions, provides basic visual feedback, and
-records workout summaries.
+See [testing and evaluation](testing_and_evaluation.md) for the difference between
+software regression tests and measured real-world performance.

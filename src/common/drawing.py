@@ -42,3 +42,17 @@ def draw_panel(frame, arm, angle, reps, feedback, score, panel_width=320):
         y = row * min(36, max(1, height // (len(rows) + 1)))
         cv2.putText(frame, label, (left + 12, y), cv2.FONT_HERSHEY_SIMPLEX, scale,
                     (220, 235, 245), 1, cv2.LINE_AA)
+
+
+def draw_status(frame, rows):
+    """Fit status/help on small camera frames with a contrasting background."""
+    height, width = frame.shape[:2]
+    if min(height, width) < 24:
+        return
+    step = min(28, max(8, height // (len(rows) + 2)))
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cv2.rectangle(frame, (0, 0), (width - 1, step * (len(rows) + 1)), (25, 29, 38), -1)
+    for line, label in enumerate(rows, 1):
+        text_width = cv2.getTextSize(label, font, 0.55, 1)[0][0]
+        scale = 0.55 * min(1, (width - 14) / max(1, text_width), step / 24)
+        cv2.putText(frame, label, (7, line * step), font, scale, (220, 235, 245), 1, cv2.LINE_AA)

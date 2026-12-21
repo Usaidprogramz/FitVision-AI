@@ -3,10 +3,7 @@
 Run from the repository root:
     python -m src.exercises.bicep_curl.bicep_curl
 """
-import time
-
 import cv2
-import mediapipe as mp
 
 from .arm_selector import select_visible_arm
 from ...common.angle_calculation import (
@@ -19,7 +16,9 @@ from .config import (
     CURLED_ANGLE, EXTENDED_ANGLE, MIN_VISIBILITY,
     PANEL_WIDTH, REP_COOLDOWN_SECONDS, WINDOW_TITLE,
 )
-from ...common.config import LOG_DIRECTORY, MODEL_PATH
+from ...common.config import LOG_DIRECTORY
+from ...common.camera import open_camera, read_frame, release_camera, show_frame
+from ...common.pose_tracker import PoseTracker
 from ...common.landmarks import pixel_point
 from ...common.csv_logger import WorkoutCSVLogger
 from ...common.drawing import draw_panel, draw_pose
@@ -34,23 +33,6 @@ def _midpoint(first, second):
 
 def run_bicep_curl(camera_index=CAMERA_INDEX, *, log_directory=LOG_DIRECTORY) -> None:
     """Run one webcam session and save a CSV row for every completed rep."""
-    if not MODEL_PATH.is_file():
-        raise FileNotFoundError(
-            f"MediaPipe model not found: {MODEL_PATH}. "
-            "Place pose_landmarker_lite.task in the models folder."
-        )
-
-    camera = cv2.VideoCapture(camera_index)
-    if not camera.isOpened():
-        camera.release()
-        raise RuntimeError(
-            f"Could not open camera {camera_index}. Check Windows camera "
-            "permissions and close other apps using the webcam."
-        )
-
-    camera.set(cv2.CAP_PROP_FRAME_WIDTH, CAMERA_WIDTH)
-    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_HEIGHT)
-
     counter = BicepCurlRepCounter(
         extended=EXTENDED_ANGLE,
         curled=CURLED_ANGLE,
@@ -63,44 +45,19 @@ def run_bicep_curl(camera_index=CAMERA_INDEX, *, log_directory=LOG_DIRECTORY) ->
     active_side = None
     feedback = "Stand where your upper body is visible."
     last_score = None
-    session_start = time.monotonic()
-    previous_timestamp_ms = -1
     frames_processed = 0
-
-    options = mp.tasks.vision.PoseLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
-        running_mode=mp.tasks.vision.RunningMode.VIDEO,
-        num_poses=1,
-        min_pose_detection_confidence=0.5,
-        min_pose_presence_confidence=0.5,
-        min_tracking_confidence=0.5,
-    )
-
+    log_error = False
+    camera = open_camera(camera_index)
     try:
-        with mp.tasks.vision.PoseLandmarker.create_from_options(options) as detector:
+        camera.set(cv2.CAP_PROP_FRAME_WIDTH, CAMERA_WIDTH)
+        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_HEIGHT)
+        with PoseTracker() as tracker:
             while True:
-                success, frame = camera.read()
-                if not success:
-                    print("Webcam frame could not be read; ending session.")
-                    break
-
-                frame = cv2.flip(frame, 1)
+                frame = read_frame(camera)
                 height, width = frame.shape[:2]
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                mp_image = mp.Image(
-                    image_format=mp.ImageFormat.SRGB,
-                    data=rgb_frame,
-                )
-
-                timestamp_ms = max(
-                    previous_timestamp_ms + 1,
-                    int((time.monotonic() - session_start) * 1000),
-                )
-                previous_timestamp_ms = timestamp_ms
-                result = detector.detect_for_video(mp_image, timestamp_ms)
+                landmarks = tracker.detect(frame)
 
                 elbow_angle = None
-                landmarks = result.pose_landmarks[0] if result.pose_landmarks else []
                 if landmarks:
                     draw_pose(frame, landmarks, MIN_VISIBILITY)
                 arm = select_visible_arm(
@@ -131,7 +88,7 @@ def run_bicep_curl(camera_index=CAMERA_INDEX, *, log_directory=LOG_DIRECTORY) ->
                     feedback = get_posture_feedback(elbow_angle, torso_tilt, upper_arm_deviation)
 
                     previous_state = counter.state
-                    event = counter.update(elbow_angle, timestamp_ms / 1000.0)
+                    event = counter.update(elbow_angle, tracker.timestamp / 1000.0)
                     if counter.is_tracking_rep or event is not None:
                         analyzer.update(
                             elbow_angle, arm.shoulder, arm.elbow, torso_tilt, arm.visibility
@@ -139,23 +96,30 @@ def run_bicep_curl(camera_index=CAMERA_INDEX, *, log_directory=LOG_DIRECTORY) ->
                     if event is not None:
                         metrics = analyzer.finish_rep()
                         last_score = metrics["total_form_score"]
-                        logger.log_rep(event.number, arm.side, metrics)
+                        if not log_error:
+                            try:
+                                logger.log_rep(event.number, arm.side, metrics)
+                            except OSError:
+                                log_error = True
+                                print("Workout CSV could not be written. Counting continues without logging.")
                         print(f"Rep {event.number} completed | minimum angle: "
                               f"{event.minimum_angle:.1f} | score: {last_score if last_score is not None else 'N/A'}")
                     elif previous_state == counter.CURLING and not counter.is_tracking_rep:
                         analyzer.reset()  # Cooldown rejected the attempt.
 
+                frame = cv2.flip(frame, 1)  # Mirror the preview, not the landmarks used to label sides.
                 draw_panel(
                     frame, active_side or "--", elbow_angle, counter.repetitions,
                     feedback, last_score, PANEL_WIDTH
                 )
-                cv2.imshow(WINDOW_TITLE, frame)
+                if log_error:
+                    cv2.putText(frame, "CSV logging unavailable", (12, frame.shape[0] - 12),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 255), 1, cv2.LINE_AA)
                 frames_processed += 1
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                if show_frame(WINDOW_TITLE, frame) in (ord("q"), 27):
                     break
     finally:
-        camera.release()
-        cv2.destroyAllWindows()
+        release_camera(camera, window_used=frames_processed > 0)
 
     print("\nWorkout session finished.")
     print(f"Completed repetitions: {counter.repetitions}")
