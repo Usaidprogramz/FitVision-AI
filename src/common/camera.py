@@ -41,9 +41,18 @@ def show_frame(title, frame):
         raise CameraError("A desktop session is required to show the webcam window.")
     try:
         cv2.imshow(title, frame)
-        return cv2.waitKey(1) & 0xFF
+        key = cv2.waitKey(1) & 0xFF
     except cv2.error as error:
         raise CameraError("Could not show the webcam window. Use a desktop with the GUI OpenCV package.") from error
+
+    if key == 255 and cv2.currentUIFramework() != "WAYLAND":
+        # Some backends return -1 after the title-bar X, others raise.
+        try:
+            if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                return 27
+        except cv2.error:
+            return 27
+    return key
 
 
 def release_camera(camera, *, window_used=False):

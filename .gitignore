@@ -6,3 +6,4 @@ venv/
 .env
 recordings/
 data/workout_logs/*.csv
+FitVision_*.csv

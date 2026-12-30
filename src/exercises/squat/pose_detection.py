@@ -1,15 +1,7 @@
-"""Calibrated squat webcam demo, with optional local recording."""
-import time
-from datetime import datetime
-from pathlib import Path
-
-import cv2
-
-from ...common.config import PROJECT_ROOT
-from ...common.camera import open_camera, read_frame, release_camera, show_frame
-from ...common.drawing import draw_pose, draw_status
+"""Single-leg calibration, tracking and feedback for squats."""
+from ...common.config import LOG_DIRECTORY, PROJECT_ROOT
+from ...common.workout import Reading, run_workout
 from ...common.landmarks import LEGS, pixel_point
-from ...common.pose_tracker import PoseTracker
 from .angle_calculation import calculate_angle
 from .angle_smoothing import AngleSmoother
 from .calibration import SquatCalibration
@@ -33,6 +25,32 @@ class SquatSession:
         self.calibration_side = None
         self.thresholds = None
         self.error = None
+        self.angle = None
+        self.minimum = None
+        self.completed_minimum = None
+
+    def interrupt(self):
+        # Keep the calibration and completed reps, never a half-finished movement.
+        self.previous_sample = None
+        self.angle = self.minimum = None
+        self.smoother.reset()
+        self.counter.reset_pending_rep()
+
+    def observe(self, landmarks, frame_shape, elapsed):
+        count = self.counter.rep_count
+        feedback = self.update(landmarks, frame_shape, elapsed)
+        metrics = None
+        if self.angle is None:
+            phase = "Find leg"
+        elif self.thresholds is None:
+            phase = "Retry" if self.error else "Calibrate"
+        else:
+            phase = self.counter.state.replace("_", " ").title()
+            if self.counter.rep_count > count:
+                metrics = {"minimum_knee_angle": round(self.completed_minimum, 1),
+                           "depth_threshold": self.thresholds["depth_threshold"]}
+        return Reading(self.counter.rep_count, self.calibration_side if self.angle is not None else None,
+                       self.angle, phase, feedback, metrics)
 
     def update(self, landmarks, frame_shape, now):
         height, width = frame_shape[:2]
@@ -45,9 +63,7 @@ class SquatSession:
 
         side = self.calibration_side
         if side not in legs:
-            self.previous_sample = None
-            self.smoother.reset()
-            self.counter.reset_pending_rep()
+            self.interrupt()
             if self.thresholds is not None:
                 return "Show the calibrated leg again, or press R to switch sides."
             if not legs:
@@ -57,7 +73,7 @@ class SquatSession:
                 self.calibration = SquatCalibration()
                 self.phase, self.visible_seconds = "STANDING", 0.0
                 self.calibration_side = side
-        angle = self.smoother.update(legs[side][0])
+        angle = self.angle = self.smoother.update(legs[side][0])
 
         if self.thresholds is None:
             if self.error:
@@ -88,56 +104,25 @@ class SquatSession:
         depth = self.thresholds["depth_threshold"]
         squat_state = detect_squat_state(angle, standing, bottom)
         depth_status = check_squat_depth(angle, standing, depth, max(0, depth - 20))
+        before = self.counter.rep_count
         self.counter.update(squat_state, depth_status == "TARGET DEPTH REACHED")
-        return f"{side.title()} knee: {angle:.0f} deg | {get_squat_feedback(depth_status)}"
+        if self.counter.rep_count > before:
+            self.completed_minimum = self.minimum
+        if self.counter.state in ("STANDING", "WAITING"):
+            self.minimum = None
+        else:
+            self.minimum = angle if self.minimum is None else min(self.minimum, angle)
+        if self.counter.state == "WAITING":
+            return "Stand upright to begin the next rep."
+        if self.counter.state == "GOING_UP" and self.counter.reached_target_depth:
+            return "Target reached. Return to standing."
+        return get_squat_feedback(depth_status)
 
 
-def run_squat(camera_index=0, *, record=False, recording_directory=PROJECT_ROOT / "recordings"):
-    camera = open_camera(camera_index)
-    writer = None
-    recording_path = None
-    recording_size = None
-    window_used = False
-    try:
-        session = SquatSession()
-        with PoseTracker() as tracker:
-            while True:
-                frame = read_frame(camera)
-                landmarks = tracker.detect(frame)
-                feedback = session.update(landmarks, frame.shape, time.monotonic())
-                draw_pose(frame, landmarks)
-                draw_status(frame, (f"Squat | Reps: {session.counter.rep_count}", feedback,
-                                    "R: recalibrate   Q: quit" + ("   [REC]" if record else "")))
-                if record:
-                    if writer is None:
-                        target = Path(recording_directory)
-                        target.mkdir(parents=True, exist_ok=True)
-                        filename = datetime.now().strftime("squat_session_%Y%m%d_%H%M%S_%f.mp4")
-                        candidate = target / filename
-                        fps = camera.get(cv2.CAP_PROP_FPS)
-                        recording_size = (frame.shape[1], frame.shape[0])
-                        writer = cv2.VideoWriter(str(candidate), cv2.VideoWriter_fourcc(*"mp4v"),
-                                                 fps if 1 <= fps <= 240 else 20.0, recording_size)
-                        if not writer.isOpened():
-                            raise RuntimeError("Could not start MP4 recording. Try without --record.")
-                        recording_path = candidate
-                    output_frame = (frame if (frame.shape[1], frame.shape[0]) == recording_size
-                                    else cv2.resize(frame, recording_size))
-                    writer.write(output_frame)
-                window_used = True
-                key = show_frame("FitVision AI - Squat Detection", frame)
-                if key in (ord("q"), 27):
-                    break
-                if key == ord("r"):
-                    session = SquatSession(completed_reps=session.counter.rep_count)
-    finally:
-        try:
-            if writer is not None:
-                writer.release()
-        finally:
-            release_camera(camera, window_used=window_used)
-    if recording_path:
-        print(f"Video saved: {recording_path}")
+def run_squat(camera_index=0, *, record=False, recording_directory=PROJECT_ROOT / "recordings",
+              log_directory=LOG_DIRECTORY, goal=0):
+    return run_workout("squat", SquatSession, camera_index, record=record, recording_directory=recording_directory,
+                       log_directory=log_directory, goal=goal)
 
 
 if __name__ == "__main__":

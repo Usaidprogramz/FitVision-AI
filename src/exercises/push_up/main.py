@@ -1,51 +1,49 @@
-"""Push-up webcam demo. Use a side-on view with your full body visible."""
-import cv2
-
-from ...common.camera import open_camera, read_frame, release_camera, show_frame
-from ...common.drawing import draw_pose, draw_status
+"""Side-view push-up measurements and repetition tracking."""
+from ...common.config import LOG_DIRECTORY
+from ...common.workout import Reading, run_workout
 from .angle import measure_sides
 from .counter import PushUpCounter
-from .detector import PushUpPoseDetector
 
 
-def main(camera_index=0):
-    cap = open_camera(camera_index)
-    window_used = False
-    try:
-        with PushUpPoseDetector() as detector:
-            counter = PushUpCounter()
-            active_side = None
-            while True:
-                frame = read_frame(cap)
-                landmarks = detector.detect(frame)
-                draw_pose(frame, landmarks)
-                measurements = measure_sides(landmarks, frame.shape)
-                side = active_side if active_side in measurements else max(
-                    measurements, key=lambda item: measurements[item][-1], default=None
-                )
-                if side != active_side:
-                    counter.update(None, None, None)
-                active_side = side
+class PushUpSession:
+    def __init__(self):
+        self.counter = PushUpCounter()
+        self.active_side = None
+        self.minimum = None
 
-                if side is None:
-                    count, state = counter.update(None, None, None)
-                    feedback = "Show your whole body from the side."
-                else:
-                    elbow, hip, orientation, _ = measurements[side]
-                    count, state = counter.update(elbow, hip, orientation)
-                    feedback = (f"{side.title()} elbow: {elbow:.0f} deg | Hip: {hip:.0f} deg"
-                                if state != "WAITING" else "Start at the top with your body straight.")
+    def interrupt(self):
+        self.counter.update(None, None, None)
+        self.active_side = None
+        self.minimum = None
 
-                frame = cv2.flip(frame, 1)  # Mirror the preview, not the landmarks used to label sides.
-                draw_status(frame, (f"Push-up | Reps: {count} | {state}", feedback, "R: reset   Q: quit"))
-                window_used = True
-                key = show_frame("FitVision AI - Push-Up Detection", frame)
-                if key in (ord("q"), 27):
-                    break
-                if key == ord("r"):
-                    counter.reset()
-    finally:
-        release_camera(cap, window_used=window_used)
+    def observe(self, landmarks, frame_shape, elapsed):
+        measurements = measure_sides(landmarks, frame_shape)
+        if self.active_side not in measurements:
+            self.interrupt()
+            self.active_side = max(measurements, key=lambda item: measurements[item][-1], default=None)
+        side = self.active_side
+        if side is None:
+            return Reading(self.counter.count, None, None, "Find body", "Show your whole body from the side.")
+        elbow, hip, orientation, _ = measurements[side]
+        before = self.counter.count
+        count, state = self.counter.update(elbow, hip, orientation)
+        metrics = None
+        if state == "WAITING":
+            self.minimum = None
+            feedback = "Start at the top with shoulder, hip and ankle in view."
+        else:
+            self.minimum = min(elbow, self.minimum) if self.minimum is not None else elbow
+            if count > before:
+                metrics = {"minimum_elbow_angle": round(self.minimum, 1), "return_hip_angle": round(hip, 1)}
+                self.minimum = None
+            feedback = "Return to the top." if state == "DOWN" else "Top detected. Lower for the next rep."
+            if state == "UP" and elbow < self.counter.up_threshold:
+                feedback = "Moving down. Waiting for the lower position."
+        return Reading(count, side, elbow, state.title(), feedback, metrics)
+
+
+def main(camera_index=0, *, log_directory=LOG_DIRECTORY, goal=0):
+    return run_workout("push-up", PushUpSession, camera_index, goal=goal, log_directory=log_directory)
 
 
 if __name__ == "__main__":

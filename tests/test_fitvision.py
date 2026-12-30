@@ -191,17 +191,21 @@ class WorkflowTests(unittest.TestCase):
         bottom = landmarks_with(basic | {13: (.34, .4, .9), 15: (.34, .57, .9)})
         poses = [top, partial, top, bottom, [], top, bottom, top]
         frame = np.zeros((240, 240, 3), np.uint8)
-        with patch("cv2.VideoCapture") as cap, patch("src.exercises.push_up.main.PushUpPoseDetector") as tracker, \
-             patch("src.exercises.push_up.main.draw_status") as status, \
-             patch("src.exercises.push_up.main.show_frame", side_effect=[0] * 7 + [ord("q")]), \
+        with tempfile.TemporaryDirectory() as directory, patch("src.__main__.LOG_DIRECTORY", Path(directory)), \
+             patch("cv2.VideoCapture") as cap, patch("src.common.workout.PoseTracker") as tracker, \
+             patch("src.common.workout.draw_status") as status, \
+             patch("src.common.workout.show_frame", side_effect=[0] * 7 + [ord("q")]), \
              patch("cv2.destroyAllWindows"):
             cap.return_value.isOpened.return_value = True
             cap.return_value.read.return_value = True, frame
             tracker.return_value.__enter__.return_value.detect.side_effect = poses
             main(["push-up"])
-            labels = [call.args[1][0] for call in status.call_args_list]
-            self.assertTrue(all("Reps: 0" in label for label in labels[:-1]))
-            self.assertIn("Reps: 1", labels[-1])
+            self.assertEqual([call.args[2].reps for call in status.call_args_list], [0] * 7 + [1])
+            log, = Path(directory).glob("push_up_*.csv")
+            with log.open(newline="", encoding="utf-8") as source:
+                row, = csv.DictReader(source)
+            self.assertEqual(row["side"], "left")
+            self.assertAlmostEqual(float(row["minimum_elbow_angle"]), 90)
             cap.return_value.release.assert_called_once()
 
     def test_curl_live_loop_logs_only_complete_uninterrupted_reps(self):
@@ -210,18 +214,13 @@ class WorkflowTests(unittest.TestCase):
         sequence += [[]]
         sequence += [curl_points(a) for a in [170] * 12 + [45] * 12 + [170] * 12]
         with tempfile.TemporaryDirectory() as directory, patch("cv2.VideoCapture") as cap, \
-             patch("src.exercises.bicep_curl.bicep_curl.PoseTracker") as tracker, \
-             patch("src.exercises.bicep_curl.bicep_curl.show_frame",
+             patch("src.common.workout.PoseTracker") as tracker, \
+             patch("src.common.workout.show_frame",
                    side_effect=[0] * (len(sequence) - 1) + [ord("q")]), patch("cv2.destroyAllWindows"):
             cap.return_value.isOpened.return_value = True
             cap.return_value.read.side_effect = [(True, frame.copy()) for _ in sequence]
             live = tracker.return_value.__enter__.return_value
-            def detect(_):
-                live.timestamp += 100
-                return next(points)
-            points = iter(sequence)
-            live.timestamp = -100
-            live.detect.side_effect = detect
+            live.detect.side_effect = sequence
             run_bicep_curl(log_directory=directory)
             log, = Path(directory).glob("*.csv")
             with log.open(newline="", encoding="utf-8") as f:
